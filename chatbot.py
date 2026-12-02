@@ -16,17 +16,29 @@ model = OllamaLLM(model="llama3")
 prompt = ChatPromptTemplate.from_template(template)
 chain = prompt | model
 
+def get_reply(context, question):
+    return chain.invoke({"context": context, "question": question})
+
+
+def format_turn(user_input, result):
+    return f"\nUser: {user_input}\nAI: {result}"
+
+
+def is_exit_command(user_input):
+    return user_input.lower() == 'exit'
+
+
 def handle_conversation():
     context = ""
     print("Welcome to the ADA AI ChatBot! Type 'exit' to quit.")
     while True:
         user_input = input("YOU: ")
-        if user_input.lower() == 'exit':
+        if is_exit_command(user_input):
             break
 
-        result = chain.invoke({"context": context, "question": user_input})
+        result = get_reply(context, user_input)
         print("ADA: ", result)
-        context += f"\nUser: {user_input}\nAI: {result}"
+        context += format_turn(user_input, result)
 
 if __name__ == "__main__":
     handle_conversation()

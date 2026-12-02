@@ -6,3 +6,7 @@ venv/
 build/
 dist/
 *.spec
+
+# User data: personal quote files and the app's index never go on GitHub
+*.docx
+.ada_cache/
