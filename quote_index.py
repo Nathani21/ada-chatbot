@@ -11,7 +11,8 @@ import hashlib
 import json
 import math
 import os
-from dataclasses import asdict, dataclass, field
+import tempfile
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Protocol
 
@@ -91,6 +92,18 @@ def docx_files(folder: Path) -> list[Path]:
         ),
         key=lambda p: p.name.lower(),
     )
+
+
+def cache_path_for(folder: Path, cache_dir: Path) -> Path:
+    """Where the index for one quote folder lives.
+
+    Each folder gets its own file (named from a hash of its full path), so
+    switching between folders never throws away another folder's vectors.
+    normcase makes "C:\\Quotes" and "c:\\quotes" the same folder on Windows.
+    """
+    key = os.path.normcase(str(folder.resolve()))
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    return cache_dir / f"index-{digest}.json"
 
 
 def cosine(a: list[float], b: list[float]) -> float:
@@ -188,25 +201,71 @@ def save_index(index: Index, path: Path) -> None:
             for name, indexed in index.files.items()
         },
     }
-    temp = path.with_name(path.name + ".tmp")
-    temp.write_text(json.dumps(data), encoding="utf-8")
-    os.replace(temp, path)
+    # Each writer gets its own temporary file in the same folder, so two runs
+    # saving at once can't trip over each other, and os.replace stays atomic.
+    handle, temp_name = tempfile.mkstemp(
+        dir=path.parent, prefix=path.name + ".", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as temp:
+            json.dump(data, temp)
+        os.replace(temp_name, path)
+    except BaseException:
+        Path(temp_name).unlink(missing_ok=True)
+        raise
+
+
+CARD_TYPES = {"source": str, "doc_title": str, "number": int, "title": str, "body": str}
+
+
+def _parse_card(raw: object) -> Card:
+    """Build a Card from cached JSON, rejecting missing, extra or wrongly typed fields."""
+    if not isinstance(raw, dict) or set(raw) != {f.name for f in fields(Card)}:
+        raise ValueError("bad card")
+    for name, expected in CARD_TYPES.items():
+        value = raw[name]
+        # bool is a subclass of int in Python, so reject it explicitly
+        if not isinstance(value, expected) or isinstance(value, bool):
+            raise ValueError(f"bad card field {name}")
+    return Card(**raw)
+
+
+def _parse_vector(raw: object) -> list[float]:
+    """A cached vector: a non-empty list of finite numbers."""
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("bad vector")
+    vector = []
+    for x in raw:
+        if isinstance(x, bool) or not isinstance(x, (int, float)):
+            raise ValueError("bad vector value")
+        value = float(x)  # OverflowError for absurdly large integers
+        if not math.isfinite(value):
+            raise ValueError("vector value not finite")
+        vector.append(value)
+    return vector
 
 
 def load_index(path: Path) -> Index | None:
     """Read a saved index, or None if it's missing, from an older version,
-    or damaged (the caller then rebuilds from scratch)."""
+    or damaged in any way (the caller then rebuilds from scratch)."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if data.get("version") != CACHE_VERSION:
+        if not isinstance(data, dict) or data.get("version") != CACHE_VERSION:
             return None
-        index = Index(embedder_name=str(data["embedder"]))
+        if not isinstance(data.get("embedder"), str) or not isinstance(data.get("files"), dict):
+            return None
+        index = Index(embedder_name=data["embedder"])
         for name, entry in data["files"].items():
-            cards = [Card(**card) for card in entry["cards"]]
-            vectors = [[float(x) for x in vector] for vector in entry["vectors"]]
+            if not isinstance(entry, dict) or not isinstance(entry.get("sha256"), str):
+                return None
+            if not isinstance(entry.get("cards"), list) or not isinstance(entry.get("vectors"), list):
+                return None
+            cards = [_parse_card(card) for card in entry["cards"]]
+            vectors = [_parse_vector(vector) for vector in entry["vectors"]]
             if len(cards) != len(vectors):
                 return None
-            index.files[name] = IndexedFile(str(entry["sha256"]), cards, vectors)
+            index.files[name] = IndexedFile(entry["sha256"], cards, vectors)
         return index
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, OverflowError):
+        # json.JSONDecodeError and UnicodeDecodeError are ValueErrors too
         return None

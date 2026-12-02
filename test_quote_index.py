@@ -9,6 +9,7 @@ from quote_index import (
     CACHE_VERSION,
     Index,
     build_index,
+    cache_path_for,
     cosine,
     docx_files,
     load_index,
@@ -204,7 +205,50 @@ def test_save_and_load_round_trip(folder, tmp_path):
     save_index(index, path)
 
     assert load_index(path) == index
-    assert not path.with_name("index.json.tmp").exists()
+    assert [p.name for p in path.parent.iterdir()] == ["index.json"]  # no temp files left
+
+
+def test_failed_save_removes_only_its_own_temp_file(folder, tmp_path, monkeypatch):
+    index, _ = build_index(folder, FakeEmbedder())
+    path = tmp_path / "index.json"
+    other_writer = tmp_path / "index.json.other.tmp"
+    other_writer.write_text("someone else's write in progress")
+
+    def broken_replace(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("quote_index.os.replace", broken_replace)
+    with pytest.raises(OSError, match="disk full"):
+        save_index(index, path)
+
+    assert sorted(p.name for p in tmp_path.iterdir() if p.is_file()) == ["index.json.other.tmp"]
+
+
+def test_each_folder_gets_its_own_cache_file(tmp_path):
+    cache_dir = tmp_path / "cache"
+    first = cache_path_for(tmp_path / "a", cache_dir)
+    second = cache_path_for(tmp_path / "b", cache_dir)
+
+    assert first != second
+    assert first.parent == cache_dir and first.suffix == ".json"
+    assert cache_path_for(tmp_path / "a" / ".." / "a", cache_dir) == first  # same folder
+
+
+def test_switching_folders_keeps_both_caches(folder, tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    make_docx(other / "sleep.docx", ["Sleep", "1. Rest", "Sleep eight hours."])
+    cache_dir = tmp_path / "cache"
+    for quotes in (folder, other):
+        index, _ = build_index(quotes, FakeEmbedder())
+        save_index(index, cache_path_for(quotes, cache_dir))
+
+    embedder = FakeEmbedder()
+    previous = load_index(cache_path_for(folder, cache_dir))
+    _, report = build_index(folder, embedder, previous)
+
+    assert embedder.document_calls == []
+    assert report.reused == 2
 
 
 def test_cards_survive_the_round_trip(folder, tmp_path):
@@ -234,6 +278,43 @@ def test_load_missing_file(tmp_path):
     ids=["not-json", "wrong-shape", "newer-version", "no-embedder", "count-mismatch"],
 )
 def test_damaged_cache_loads_as_none(tmp_path, content):
+    path = tmp_path / "index.json"
+    path.write_text(content)
+    assert load_index(path) is None
+
+
+GOOD_CARD = {"source": "a.docx", "doc_title": "Doc", "number": 1, "title": "T", "body": "B"}
+
+
+def cache_with(cards, vectors, sha="abc"):
+    return json.dumps({
+        "version": CACHE_VERSION,
+        "embedder": "fake-v1",
+        "files": {"a.docx": {"sha256": sha, "cards": cards, "vectors": vectors}},
+    })
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        cache_with([GOOD_CARD], ["12"]),                                  # string, not a list
+        cache_with([GOOD_CARD], [[]]),                                    # empty vector
+        cache_with([GOOD_CARD], [[1.0, "2"]]),                            # text in a vector
+        cache_with([GOOD_CARD], [[1.0, True]]),                           # bool in a vector
+        cache_with([GOOD_CARD], [[1.0, 10 ** 400]]),                      # overflows float
+        '{"version": 1, "embedder": "fake-v1", "files": {"a.docx": {"sha256": "abc", '
+        '"cards": [' + json.dumps(GOOD_CARD) + '], "vectors": [[1.0, NaN]]}}}',  # not finite
+        cache_with([{**GOOD_CARD, "number": "1"}], [[1.0]]),              # number as text
+        cache_with([{**GOOD_CARD, "number": True}], [[1.0]]),             # number as bool
+        cache_with([{**GOOD_CARD, "title": None}], [[1.0]]),              # missing value
+        cache_with([{**GOOD_CARD, "extra": 1}], [[1.0]]),                 # unknown field
+        cache_with(["not a card"], [[1.0]]),
+        cache_with([GOOD_CARD], [[1.0]], sha=123),                        # sha not text
+        json.dumps({"version": CACHE_VERSION, "embedder": "x", "files": []}),
+        json.dumps({"version": CACHE_VERSION, "embedder": "x", "files": {"a.docx": "x"}}),
+    ],
+)
+def test_wrongly_typed_cache_loads_as_none(tmp_path, content):
     path = tmp_path / "index.json"
     path.write_text(content)
     assert load_index(path) is None

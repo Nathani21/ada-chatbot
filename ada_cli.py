@@ -11,9 +11,9 @@ import time
 from pathlib import Path
 
 from ollama_backend import DEFAULT_EMBED_MODEL, OllamaEmbedder
-from quote_index import build_index, load_index, save_index, search
+from quote_index import build_index, cache_path_for, load_index, save_index, search
 
-CACHE_PATH = Path.home() / ".ada_cache" / "index.json"
+CACHE_DIR = Path.home() / ".ada_cache"
 
 
 def main() -> int:
@@ -29,10 +29,11 @@ def main() -> int:
         return 1
 
     embedder = OllamaEmbedder(args.model)
+    cache_path = cache_path_for(args.folder, CACHE_DIR)
     started = time.perf_counter()
     try:
-        index, report = build_index(args.folder, embedder, load_index(CACHE_PATH))
-        save_index(index, CACHE_PATH)
+        index, report = build_index(args.folder, embedder, load_index(cache_path))
+        save_index(index, cache_path)
         query_vector = embedder.embed_query(args.query)
     except Exception as error:  # Ollama not running, model not pulled, ...
         print(f"Couldn't reach Ollama: {error}")
