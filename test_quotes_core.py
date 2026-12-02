@@ -173,6 +173,52 @@ def test_bullets_stay_in_the_body(tmp_path):
     assert [(c.title, c.body) for c in cards] == [("Rush", "Slow down Take a breath")]
 
 
+def _bullet_list_with_override(level_xml: str):
+    """A document whose "Rush" heading uses a bullet list plus a level override."""
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+
+    document = Document()
+    numbering = document.part.numbering_part.element
+    bullet_num_id = document.styles["List Bullet"].element.pPr.numPr.numId.val
+    abstract_id = numbering.xpath(
+        f'./w:num[@w:numId="{bullet_num_id}"]/w:abstractNumId/@w:val'
+    )[0]
+    numbering.append(parse_xml(
+        f'<w:num {nsdecls("w")} w:numId="99"><w:abstractNumId w:val="{abstract_id}"/>'
+        f'<w:lvlOverride w:ilvl="0">{level_xml}</w:lvlOverride></w:num>'
+    ))
+    document.add_paragraph("Doc")
+    heading = document.add_paragraph("Rush")
+    num_pr = heading._p.get_or_add_pPr().get_or_add_numPr()
+    num_pr.get_or_add_ilvl().val = 0
+    num_pr.get_or_add_numId().val = 99
+    document.add_paragraph("Slow down.")
+    return document
+
+
+def test_replacement_level_without_numfmt_is_decimal(tmp_path):
+    from docx.oxml.ns import nsdecls
+
+    document = _bullet_list_with_override(f'<w:lvl {nsdecls("w")} w:ilvl="0"/>')
+    path = tmp_path / "override.docx"
+    document.save(str(path))
+
+    assert [(c.title, c.body) for c in load_cards(path)] == [("Rush", "Slow down.")]
+
+
+def test_start_override_only_keeps_the_bullet(tmp_path):
+    from docx.oxml.ns import nsdecls
+
+    document = _bullet_list_with_override(f'<w:startOverride {nsdecls("w")} w:val="1"/>')
+    path = tmp_path / "start-only.docx"
+    document.save(str(path))
+
+    cards = load_cards(path)
+
+    assert [(c.title, c.body) for c in cards] == [("Doc", "Rush"), ("Doc", "Slow down.")]
+
+
 def test_numbering_without_a_value_does_not_crash(tmp_path):
     # <w:numPr><w:numId/></w:numPr> is well-formed XML but has no val
     document = Document()

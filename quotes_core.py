@@ -13,12 +13,15 @@ from pathlib import Path
 from docx import Document
 from docx.opc.exceptions import PackageNotFoundError
 from docx.oxml.exceptions import InvalidXmlError
+from lxml import etree
 from lxml.etree import XMLSyntaxError
 
 # "1. The Labeling Trap (The Box)" or "2) The Memory Filter"
 NUMBERED_HEADING = re.compile(r"^\s*(\d{1,3})\s*[.)]\s+(.+)$")
 # A numbered line longer than this is treated as body text, not a heading
 MAX_HEADING_WORDS = 15
+# WordprocessingML namespace for XPath queries
+W_NS = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
 
 
 @dataclass(frozen=True)
@@ -111,13 +114,22 @@ def parse_paragraphs(
     return cards
 
 
+def _xpath(element, path: str) -> list:
+    """Run an XPath with the "w:" prefix on any element.
+
+    python-docx only knows "w:" on elements it has a class for; others
+    (such as a lvl inside a lvlOverride) are plain lxml elements.
+    """
+    return etree.XPath(path, namespaces=W_NS)(element)
+
+
 def _first_int(element, xpath: str) -> int | None:
     """The first value matched by an XPath, as an int (None if missing or bad).
 
     Reading raw attributes instead of python-docx's typed properties means a
     malformed value (for example a numId with no val) can't raise.
     """
-    values = element.xpath(xpath)
+    values = _xpath(element, xpath)
     try:
         return int(values[0]) if values else None
     except ValueError:
@@ -152,19 +164,22 @@ def _number_format(numbering, num_id: int, ilvl: int) -> str | None:
     """Word's number format for a list level ("decimal", "bullet", ...).
 
     Returns None when the list doesn't exist (Word then shows no number).
-    A level override on the list wins over its abstract definition, and a
-    level without a numFmt is decimal, Word's default.
+    A replacement level in a lvlOverride wins over the abstract definition,
+    and a level without a numFmt is decimal, Word's default.
     """
-    nums = numbering.xpath(f'./w:num[@w:numId="{num_id}"]')
+    nums = _xpath(numbering, f'./w:num[@w:numId="{num_id}"]')
     if not nums:
         return None
-    override = nums[0].xpath(
-        f'./w:lvlOverride[@w:ilvl="{ilvl}"]/w:lvl/w:numFmt/@w:val'
-    )
-    if override:
-        return override[0]
+    # A replacement level replaces the abstract one completely, so its
+    # missing numFmt means decimal. An override holding only a
+    # startOverride keeps the abstract level.
+    replacement = _xpath(nums[0], f'./w:lvlOverride[@w:ilvl="{ilvl}"]/w:lvl')
+    if replacement:
+        formats = _xpath(replacement[0], "./w:numFmt/@w:val")
+        return formats[0] if formats else "decimal"
     abstract_id = _first_int(nums[0], "./w:abstractNumId/@w:val")
-    formats = numbering.xpath(
+    formats = _xpath(
+        numbering,
         f'./w:abstractNum[@w:abstractNumId="{abstract_id}"]'
         f'/w:lvl[@w:ilvl="{ilvl}"]/w:numFmt/@w:val'
     )
