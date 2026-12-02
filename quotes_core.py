@@ -12,6 +12,7 @@ from pathlib import Path
 
 from docx import Document
 from docx.opc.exceptions import PackageNotFoundError
+from docx.oxml.exceptions import InvalidXmlError
 from lxml.etree import XMLSyntaxError
 
 # "1. The Labeling Trap (The Box)" or "2) The Memory Filter"
@@ -46,7 +47,7 @@ def clean(text: str) -> str:
     return " ".join(text.split())
 
 
-def _heading_title(text: str, is_list_item: bool) -> str | None:
+def _heading_title(text: str, is_numbered: bool) -> str | None:
     """Return the heading text if this paragraph starts a new item, else None.
 
     A heading is short and either typed with a number ("1. Title") or
@@ -57,7 +58,7 @@ def _heading_title(text: str, is_list_item: bool) -> str | None:
     match = NUMBERED_HEADING.match(text)
     if match:
         return match.group(2).strip()
-    if is_list_item:
+    if is_numbered:
         return text
     return None
 
@@ -65,7 +66,7 @@ def _heading_title(text: str, is_list_item: bool) -> str | None:
 def parse_paragraphs(
     paragraphs: list[tuple[str, bool]], source: str
 ) -> list[Card]:
-    """Turn (text, is_list_item) pairs from one document into cards.
+    """Turn (text, is_numbered) pairs from one document into cards.
 
     The first non-empty paragraph is the document title. Each numbered
     heading starts a card and the paragraphs after it form its body.
@@ -110,46 +111,97 @@ def parse_paragraphs(
     return cards
 
 
-def _numbering_flag(element) -> bool | None:
-    """Read numbering from one pPr owner (a paragraph or a style).
+def _first_int(element, xpath: str) -> int | None:
+    """The first value matched by an XPath, as an int (None if missing or bad).
 
-    True: numbered. False: numbering explicitly switched off (numId 0).
-    None: this level says nothing, so look further up the style chain.
+    Reading raw attributes instead of python-docx's typed properties means a
+    malformed value (for example a numId with no val) can't raise.
     """
-    ppr = element.pPr
-    if ppr is None or ppr.numPr is None or ppr.numPr.numId is None:
+    values = element.xpath(xpath)
+    try:
+        return int(values[0]) if values else None
+    except ValueError:
         return None
-    return ppr.numPr.numId.val != 0
 
 
-def _is_list_item(paragraph) -> bool:
-    """True when Word numbers the paragraph, directly or through its style.
+def _numbering_ref(paragraph) -> tuple[int | None, int]:
+    """Find the list (numId) and level (ilvl) Word applies to a paragraph.
 
-    Styles can carry numbering and inherit it from their base style, and
-    their names don't have to start with "List Number", so the whole style
-    chain is checked. Direct formatting on the paragraph wins.
+    Numbering can be set directly on the paragraph or come from its style,
+    which can inherit from a base style, so the whole chain is checked.
+    The closest setting wins; numId 0 means numbering is switched off.
     """
-    flag = _numbering_flag(paragraph._p)
-    if flag is not None:
-        return flag
+    num_id = None
+    ilvl = None
+    owners = [paragraph._p]
     style = paragraph.style
     seen = set()
     while style is not None and style.style_id not in seen:
         seen.add(style.style_id)  # guards against a looping style chain
-        flag = _numbering_flag(style.element)
-        if flag is not None:
-            return flag
+        owners.append(style.element)
         style = style.base_style
-    return False
+    for owner in owners:
+        if num_id is None:
+            num_id = _first_int(owner, "./w:pPr/w:numPr/w:numId/@w:val")
+        if ilvl is None:
+            ilvl = _first_int(owner, "./w:pPr/w:numPr/w:ilvl/@w:val")
+    return num_id, ilvl or 0
+
+
+def _number_format(numbering, num_id: int, ilvl: int) -> str | None:
+    """Word's number format for a list level ("decimal", "bullet", ...).
+
+    Returns None when the list doesn't exist (Word then shows no number).
+    A level override on the list wins over its abstract definition, and a
+    level without a numFmt is decimal, Word's default.
+    """
+    nums = numbering.xpath(f'./w:num[@w:numId="{num_id}"]')
+    if not nums:
+        return None
+    override = nums[0].xpath(
+        f'./w:lvlOverride[@w:ilvl="{ilvl}"]/w:lvl/w:numFmt/@w:val'
+    )
+    if override:
+        return override[0]
+    abstract_id = _first_int(nums[0], "./w:abstractNumId/@w:val")
+    formats = numbering.xpath(
+        f'./w:abstractNum[@w:abstractNumId="{abstract_id}"]'
+        f'/w:lvl[@w:ilvl="{ilvl}"]/w:numFmt/@w:val'
+    )
+    return formats[0] if formats else "decimal"
+
+
+def _is_numbered(paragraph, numbering) -> bool:
+    """True when Word shows a number (not a bullet) before the paragraph."""
+    num_id, ilvl = _numbering_ref(paragraph)
+    if not num_id or numbering is None:
+        return False
+    number_format = _number_format(numbering, num_id, ilvl)
+    return number_format not in (None, "bullet", "none")
+
+
+def _numbering_root(document):
+    """The document's numbering definitions, or None if it has none."""
+    try:
+        return document.part.numbering_part.element
+    except (NotImplementedError, KeyError):
+        return None
 
 
 def load_cards(path: Path) -> list[Card]:
     """Read one .docx file into cards. Raises ValueError for unreadable files."""
     try:
         document = Document(str(path))
-    except (PackageNotFoundError, zipfile.BadZipFile, KeyError, XMLSyntaxError) as error:
+        numbering = _numbering_root(document)
+        paragraphs = [(p.text, _is_numbered(p, numbering)) for p in document.paragraphs]
+    except (
+        PackageNotFoundError,
+        zipfile.BadZipFile,
+        KeyError,
+        XMLSyntaxError,
+        InvalidXmlError,
+    ) as error:
         raise ValueError(f"{path.name} is not a readable Word document") from error
-    paragraphs = [(p.text, _is_list_item(p)) for p in document.paragraphs]
     return parse_paragraphs(paragraphs, source=path.name)
 
 

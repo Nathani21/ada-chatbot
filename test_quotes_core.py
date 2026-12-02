@@ -159,6 +159,36 @@ def test_numbering_switched_off_on_the_paragraph_is_respected(tmp_path):
     assert [(c.title, c.body) for c in cards] == [("The Rush", "Not a heading")]
 
 
+def test_bullets_stay_in_the_body(tmp_path):
+    document = Document()
+    document.add_paragraph("Doc")
+    document.add_paragraph("1. Rush")
+    document.add_paragraph("Slow down", style="List Bullet")
+    document.add_paragraph("Take a breath", style="List Bullet")
+    path = tmp_path / "bullets.docx"
+    document.save(str(path))
+
+    cards = load_cards(path)
+
+    assert [(c.title, c.body) for c in cards] == [("Rush", "Slow down Take a breath")]
+
+
+def test_numbering_without_a_value_does_not_crash(tmp_path):
+    # <w:numPr><w:numId/></w:numPr> is well-formed XML but has no val
+    document = Document()
+    broken = document.styles.add_style("Broken", WD_STYLE_TYPE.PARAGRAPH)
+    broken.element.get_or_add_pPr().get_or_add_numPr()._add_numId()
+    document.add_paragraph("Doc")
+    document.add_paragraph("1. Rush")
+    document.add_paragraph("Slow down.", style="Broken")
+    path = tmp_path / "empty-numid.docx"
+    document.save(str(path))
+
+    cards = load_cards(path)
+
+    assert [(c.title, c.body) for c in cards] == [("Rush", "Slow down.")]
+
+
 def test_load_cards_rejects_malformed_xml(tmp_path):
     good = make_docx(tmp_path / "good.docx", ["Doc", "1. One", "Body."])
     bad = tmp_path / "bad.docx"
