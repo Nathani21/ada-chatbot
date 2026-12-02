@@ -12,6 +12,7 @@ from pathlib import Path
 
 from docx import Document
 from docx.opc.exceptions import PackageNotFoundError
+from lxml.etree import XMLSyntaxError
 
 # "1. The Labeling Trap (The Box)" or "2) The Memory Filter"
 NUMBERED_HEADING = re.compile(r"^\s*(\d{1,3})\s*[.)]\s+(.+)$")
@@ -109,21 +110,44 @@ def parse_paragraphs(
     return cards
 
 
+def _numbering_flag(element) -> bool | None:
+    """Read numbering from one pPr owner (a paragraph or a style).
+
+    True: numbered. False: numbering explicitly switched off (numId 0).
+    None: this level says nothing, so look further up the style chain.
+    """
+    ppr = element.pPr
+    if ppr is None or ppr.numPr is None or ppr.numPr.numId is None:
+        return None
+    return ppr.numPr.numId.val != 0
+
+
 def _is_list_item(paragraph) -> bool:
-    """True when Word formats the paragraph as a numbered or bulleted item."""
-    ppr = paragraph._p.pPr
-    if ppr is not None and ppr.numPr is not None:
-        num_id = ppr.numPr.numId
-        return num_id is not None and num_id.val != 0
-    style = paragraph.style.name if paragraph.style is not None else ""
-    return style.startswith("List Number")
+    """True when Word numbers the paragraph, directly or through its style.
+
+    Styles can carry numbering and inherit it from their base style, and
+    their names don't have to start with "List Number", so the whole style
+    chain is checked. Direct formatting on the paragraph wins.
+    """
+    flag = _numbering_flag(paragraph._p)
+    if flag is not None:
+        return flag
+    style = paragraph.style
+    seen = set()
+    while style is not None and style.style_id not in seen:
+        seen.add(style.style_id)  # guards against a looping style chain
+        flag = _numbering_flag(style.element)
+        if flag is not None:
+            return flag
+        style = style.base_style
+    return False
 
 
 def load_cards(path: Path) -> list[Card]:
     """Read one .docx file into cards. Raises ValueError for unreadable files."""
     try:
         document = Document(str(path))
-    except (PackageNotFoundError, zipfile.BadZipFile, KeyError) as error:
+    except (PackageNotFoundError, zipfile.BadZipFile, KeyError, XMLSyntaxError) as error:
         raise ValueError(f"{path.name} is not a readable Word document") from error
     paragraphs = [(p.text, _is_list_item(p)) for p in document.paragraphs]
     return parse_paragraphs(paragraphs, source=path.name)
@@ -133,12 +157,18 @@ def load_folder(folder: Path) -> tuple[list[Card], list[str]]:
     """Read every .docx in a folder (not subfolders).
 
     Returns the cards and a list of error messages for files that could not
-    be read, so one bad file never stops the rest. Word's temporary lock
-    files ("~$name.docx") are skipped.
+    be read, so one bad file never stops the rest. The extension is matched
+    case-insensitively (".DOCX" too) on every platform. Word's temporary
+    lock files ("~$name.docx") are skipped.
     """
     cards: list[Card] = []
     errors: list[str] = []
-    for path in sorted(folder.glob("*.docx"), key=lambda p: p.name.lower()):
+    paths = [
+        path
+        for path in folder.iterdir()
+        if path.is_file() and path.suffix.lower() == ".docx"
+    ]
+    for path in sorted(paths, key=lambda p: p.name.lower()):
         if path.name.startswith("~$"):
             continue
         try:

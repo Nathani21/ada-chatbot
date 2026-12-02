@@ -1,7 +1,10 @@
+import copy
+import zipfile
 from pathlib import Path
 
 import pytest
 from docx import Document
+from docx.enum.style import WD_STYLE_TYPE
 
 from quotes_core import Card, clean, load_cards, load_folder, parse_paragraphs
 
@@ -119,6 +122,56 @@ def test_load_cards_reads_word_numbering(tmp_path):
     assert [(c.title, c.body) for c in cards] == [("The Rush", "Slow down."), ("The Echo", "Listen.")]
 
 
+def test_load_cards_reads_numbering_from_a_custom_style(tmp_path):
+    # A style named "Quote Item" that inherits numbering from its base style
+    document = Document()
+    numbered_base = document.styles.add_style("Numbered Base", WD_STYLE_TYPE.PARAGRAPH)
+    numbered_base.element.get_or_add_pPr().append(
+        copy.deepcopy(document.styles["List Number"].element.pPr.numPr)
+    )
+    quote_item = document.styles.add_style("Quote Item", WD_STYLE_TYPE.PARAGRAPH)
+    quote_item.base_style = numbered_base
+    document.add_paragraph("Doc")
+    document.add_paragraph("The Rush", style="Quote Item")
+    document.add_paragraph("Slow down.")
+    document.add_paragraph("The Echo", style="Quote Item")
+    document.add_paragraph("Listen.")
+    path = tmp_path / "custom.docx"
+    document.save(str(path))
+
+    cards = load_cards(path)
+
+    assert [(c.title, c.body) for c in cards] == [("The Rush", "Slow down."), ("The Echo", "Listen.")]
+
+
+def test_numbering_switched_off_on_the_paragraph_is_respected(tmp_path):
+    document = Document()
+    document.add_paragraph("Doc")
+    document.add_paragraph("The Rush", style="List Number")
+    off = document.add_paragraph("Not a heading", style="List Number")
+    num_pr = off._p.get_or_add_pPr().get_or_add_numPr()
+    num_pr.get_or_add_numId().val = 0
+    path = tmp_path / "off.docx"
+    document.save(str(path))
+
+    cards = load_cards(path)
+
+    assert [(c.title, c.body) for c in cards] == [("The Rush", "Not a heading")]
+
+
+def test_load_cards_rejects_malformed_xml(tmp_path):
+    good = make_docx(tmp_path / "good.docx", ["Doc", "1. One", "Body."])
+    bad = tmp_path / "bad.docx"
+    with zipfile.ZipFile(good) as src, zipfile.ZipFile(bad, "w") as dst:
+        for item in src.infolist():
+            data = src.read(item.filename)
+            if item.filename == "[Content_Types].xml":
+                data = b"<Types><broken"
+            dst.writestr(item, data)
+    with pytest.raises(ValueError, match="bad.docx is not a readable Word document"):
+        load_cards(bad)
+
+
 def test_load_cards_rejects_non_docx(tmp_path):
     bad = tmp_path / "fake.docx"
     bad.write_text("not a word file")
@@ -137,6 +190,16 @@ def test_load_folder_skips_lock_files_and_reports_bad_files(tmp_path):
 
     assert [c.source for c in cards] == ["A.docx", "b.docx"]  # case-insensitive order
     assert errors == ["broken.docx is not a readable Word document"]
+
+
+def test_load_folder_matches_extension_in_any_case(tmp_path):
+    make_docx(tmp_path / "shout.DOCX", ["Doc", "1. Loud", "Body."])
+    (tmp_path / "folder.docx").mkdir()  # a folder with a .docx name is skipped
+
+    cards, errors = load_folder(tmp_path)
+
+    assert [c.source for c in cards] == ["shout.DOCX"]
+    assert errors == []
 
 
 def test_load_folder_empty(tmp_path):
