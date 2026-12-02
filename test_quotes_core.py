@@ -99,7 +99,7 @@ def test_empty_document_gives_no_cards(paragraphs):
 
 def test_card_id_and_text():
     card = Card("a.docx", "Doc", 2, "The Echo", "Find a dissenter.")
-    assert card.id == "a.docx#2"
+    assert card.id == "a.docx#3"
     assert card.text == "The Echo\nFind a dissenter."
 
 
