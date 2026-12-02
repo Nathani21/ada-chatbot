@@ -258,6 +258,11 @@ def test_cards_survive_the_round_trip(folder, tmp_path):
     assert card == Card("anger.docx", "Anger", 1, "Pause", "Breathe before you reply to an argument.")
 
 
+def test_deeply_nested_cache_loads_as_none(tmp_path):
+    path = tmp_path / "index.json"
+    path.write_text("[" * 100_000 + "]" * 100_000)
+    assert load_index(path) is None
+
 def test_load_missing_file(tmp_path):
     assert load_index(tmp_path / "nope.json") is None
 

@@ -266,6 +266,6 @@ def load_index(path: Path) -> Index | None:
                 return None
             index.files[name] = IndexedFile(entry["sha256"], cards, vectors)
         return index
-    except (OSError, ValueError, OverflowError):
+    except (OSError, ValueError, OverflowError, RecursionError):
         # json.JSONDecodeError and UnicodeDecodeError are ValueErrors too
         return None
