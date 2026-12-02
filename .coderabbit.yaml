@@ -18,6 +18,15 @@ reviews:
         Pure logic. Must not import the UI framework or Ollama. Every function
         needs a docstring and tests. One unreadable Word file must never stop
         a folder load; it becomes an error message instead.
+    - path: "quote_index.py"
+      instructions: >-
+        Pure logic. Must not import the UI framework or Ollama; embedding comes
+        in through the Embedder protocol. Unchanged files must never be
+        re-embedded. A damaged cache must load as None, never crash.
+    - path: "ollama_backend.py"
+      instructions: >-
+        The only module allowed to import ollama. Keep it thin: prompt
+        formatting and API calls, no search logic.
     - path: "test_*.py"
       instructions: >-
         Tests must not read the user's real quote folder or call Ollama.

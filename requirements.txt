@@ -1,3 +1,4 @@
 langchain-ollama
 langchain-core
 python-docx
+ollama
