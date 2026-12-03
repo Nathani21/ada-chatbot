@@ -87,6 +87,8 @@ def parse_picks(reply: str, candidates: list[Card], limit: int) -> list[Pick]:
     picks: list[Pick] = []
     seen: set[int] = set()
     for item in data["picks"]:
+        if len(picks) >= limit:
+            break
         if not isinstance(item, dict):
             continue
         number = item.get("id")
@@ -98,8 +100,6 @@ def parse_picks(reply: str, candidates: list[Card], limit: int) -> list[Pick]:
         seen.add(number)
         text = " ".join(reason.split()) if isinstance(reason, str) else ""
         picks.append(Pick(candidates[number - 1], text[:MAX_REASON_CHARS]))
-        if len(picks) == limit:
-            break
     return picks
 
 
@@ -111,8 +111,12 @@ def rerank(
     Returns the picks and None, or, if the model can't be reached or gives
     an unusable answer, the top candidates in similarity order (no reasons)
     and a short message saying why. Search always returns something.
+    A limit of 0 returns nothing without calling the model; a negative
+    limit raises ValueError.
     """
-    if not candidates:
+    if limit < 0:
+        raise ValueError("limit can't be negative")
+    if not candidates or limit == 0:
         return [], None
     fallback = [Pick(card, "") for card in candidates[:limit]]
     try:

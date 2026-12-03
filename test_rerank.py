@@ -125,3 +125,18 @@ def test_rerank_with_no_candidates_skips_the_model():
     chat = FakeChat(reply((1, "x")))
     assert rerank("q", [], chat) == ([], None)
     assert chat.calls == []
+
+
+def test_zero_limit_skips_the_model():
+    chat = FakeChat(reply((1, "x")))
+    assert rerank("q", CARDS, chat, limit=0) == ([], None)
+    assert chat.calls == []
+
+
+def test_negative_limit_is_rejected():
+    with pytest.raises(ValueError, match="negative"):
+        rerank("q", CARDS, FakeChat(reply((1, "x"))), limit=-1)
+
+
+def test_parse_picks_with_zero_limit_returns_nothing():
+    assert parse_picks(reply((1, "a"), (2, "b")), CARDS, 0) == []
