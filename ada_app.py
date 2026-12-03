@@ -38,6 +38,9 @@ REASON_COLOR = ("#1f6aa5", "#5fb3f0")   # (light mode, dark mode)
 MUTED_COLOR = ("gray35", "gray65")
 
 
+TITLE_ROOM = 100  # the title shares its row with the Copy button
+
+
 class QuoteCard(ctk.CTkFrame):
     """One quote: title, where it's from, the text, and why it fits."""
 
@@ -49,7 +52,7 @@ class QuoteCard(ctk.CTkFrame):
 
         title = ctk.CTkLabel(
             self, text=card.title, font=ctk.CTkFont(size=16, weight="bold"),
-            anchor="w", justify="left", wraplength=wrap,
+            anchor="w", justify="left", wraplength=wrap - TITLE_ROOM,
         )
         title.grid(row=0, column=0, sticky="ew", padx=14, pady=(12, 0))
         copy = ctk.CTkButton(self, text="Copy", width=64, command=lambda: on_copy(pick))
@@ -63,7 +66,8 @@ class QuoteCard(ctk.CTkFrame):
 
         body = ctk.CTkLabel(self, text=card.body, anchor="w", justify="left", wraplength=wrap)
         body.grid(row=2, column=0, columnspan=2, sticky="ew", padx=14, pady=(6, 12))
-        self.labels += [title, source, body]
+        self.title_label = title
+        self.labels += [source, body]
 
         if pick.reason:
             reason = ctk.CTkLabel(
@@ -74,6 +78,7 @@ class QuoteCard(ctk.CTkFrame):
             self.labels.append(reason)
 
     def set_wrap(self, wrap: int) -> None:
+        self.title_label.configure(wraplength=wrap - TITLE_ROOM)
         for label in self.labels:
             label.configure(wraplength=wrap)
 
@@ -90,7 +95,8 @@ class AdaApp(ctk.CTk):
         # search never waits behind it.
         self.index_worker = SerialWorker(self.outbox, "index")
         self.model_worker = SerialWorker(self.outbox, "model")
-        self.requests = RequestTracker()
+        self.requests = RequestTracker()   # searches
+        self.loads = RequestTracker()      # folder loads
         self.cards: list[QuoteCard] = []
         self.ready = False
         self.last_wrap = 0
@@ -157,14 +163,22 @@ class AdaApp(ctk.CTk):
     def _set_searchable(self, on: bool) -> None:
         self.find_button.configure(state="normal" if on else "disabled")
 
+    def _scaling(self) -> float:
+        """The display scaling CustomTkinter applies (1.25 at 125%, ...)."""
+        try:
+            return float(ctk.ScalingTracker.get_widget_scaling(self))
+        except Exception:  # fall back to asking Tk for the screen's DPI
+            return max(self.winfo_fpixels("1i") / 96, 1.0)
+
     def _wrap_width(self) -> int:
         """Text width for quote cards, in CustomTkinter's unscaled units.
 
         winfo_width is in real pixels, but CustomTkinter multiplies
-        wraplength by the display scaling (125%, 150%...), so divide first.
+        wraplength by the display scaling, so divide first. The margin
+        leaves room for the card's padding and the scrollbar.
         """
-        scaling = max(self.winfo_fpixels("1i") / 96, 1.0)
-        return max(int(self.results.winfo_width() / scaling) - 140, 300)
+        width = self.results.winfo_width() / self._scaling()
+        return max(int(width) - 80, 300)
 
     def _rewrap(self) -> None:
         wrap = self._wrap_width()
@@ -200,18 +214,26 @@ class AdaApp(ctk.CTk):
         self.open_folder(Path(chosen))
 
     def open_folder(self, folder: Path) -> None:
+        load = self.loads.start()
+        self.requests.start()  # any search still running belongs to the old folder
         self.ready = False
         self._set_searchable(False)
+        self._show([])
         self.folder_label.configure(text=str(folder))
         self.set_status("Reading your quotes… the first time can take a minute or two.")
         self._busy(True)
-        self.index_worker.submit(lambda: self.finder.open_folder(folder), self._folder_opened)
+        self.index_worker.submit(
+            lambda: self.finder.open_folder(folder),
+            lambda report, error: self._folder_opened(load, report, error),
+        )
 
-    def _folder_opened(self, report, error) -> None:
+    def _folder_opened(self, load: int, report, error) -> None:
+        if not self.loads.is_current(load):
+            return  # the user picked another folder while this one loaded
         self._busy(False)
         if error is not None:
             self.set_status(f"Couldn't read the folder: {error}. Is Ollama running?")
-            return
+            return  # searching stays off until a folder loads
         self.ready = True
         self._set_searchable(True)
         text = f"{self.finder.card_count} quotes ready."
