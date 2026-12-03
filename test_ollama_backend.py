@@ -1,4 +1,4 @@
-from ollama_backend import OllamaChat, OllamaEmbedder, document_prompt, query_prompt
+from ollama_backend import KEEP_ALIVE, OllamaChat, OllamaEmbedder, document_prompt, query_prompt
 from quotes_core import Card
 
 CARD = Card("a.docx", "Doc", 1, "Pause", "Breathe first.")
@@ -60,4 +60,16 @@ def test_chat_sends_schema_at_temperature_zero_without_thinking():
         "format": {"type": "object"},
         "options": {"temperature": 0},
         "think": False,
+        "keep_alive": KEEP_ALIVE,
     }]
+
+
+def test_warm_up_loads_the_model_with_no_messages():
+    chat = OllamaChat("chat-model")
+    chat.client = FakeClient()
+
+    chat.warm_up()
+
+    assert chat.client.calls == [
+        {"model": "chat-model", "messages": [], "keep_alive": KEEP_ALIVE}
+    ]

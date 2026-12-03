@@ -14,6 +14,9 @@ from quotes_core import Card
 
 DEFAULT_EMBED_MODEL = "embeddinggemma"
 DEFAULT_CHAT_MODEL = "gemma4:e4b"
+# Keep the chat model loaded between searches while the app is open
+# (Ollama's default is 5 minutes, and reloading takes about a minute)
+KEEP_ALIVE = "30m"
 
 
 def document_prompt(card: Card) -> str:
@@ -67,5 +70,14 @@ class OllamaChat:
             format=schema,
             options={"temperature": 0},
             think=False,
+            keep_alive=KEEP_ALIVE,
         )
         return response["message"]["content"]
+
+    def warm_up(self) -> None:
+        """Load the model into memory ahead of the first search.
+
+        Ollama loads a model when it gets a chat request with no messages,
+        so the slow first load happens while the user is still typing.
+        """
+        self.client.chat(model=self.model, messages=[], keep_alive=KEEP_ALIVE)

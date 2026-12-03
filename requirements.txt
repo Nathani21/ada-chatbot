@@ -2,3 +2,6 @@ langchain-ollama
 langchain-core
 python-docx
 ollama
+customtkinter
+customtkinter
+customtkinter
