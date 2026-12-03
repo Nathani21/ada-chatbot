@@ -23,6 +23,12 @@ reviews:
         Pure logic. Must not import the UI framework or Ollama; embedding comes
         in through the Embedder protocol. Unchanged files must never be
         re-embedded. A damaged cache must load as None, never crash.
+    - path: "rerank.py"
+      instructions: >-
+        Pure logic. Must not import the UI framework or Ollama; the chat model
+        comes in as a function. Never trust the model's reply: unknown ids,
+        repeats and bad JSON are skipped or fall back to similarity order, so a
+        search always returns results.
     - path: "ollama_backend.py"
       instructions: >-
         The only module allowed to import ollama. Keep it thin: prompt

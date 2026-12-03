@@ -1,4 +1,4 @@
-from ollama_backend import OllamaEmbedder, document_prompt, query_prompt
+from ollama_backend import OllamaChat, OllamaEmbedder, document_prompt, query_prompt
 from quotes_core import Card
 
 CARD = Card("a.docx", "Doc", 1, "Pause", "Breathe first.")
@@ -14,6 +14,10 @@ class FakeClient:
         self.calls.append((model, input))
         count = len(input) if isinstance(input, list) else 1
         return {"embeddings": [[0.5, 0.5]] * count}
+
+    def chat(self, **kwargs):
+        self.calls.append(kwargs)
+        return {"message": {"content": '{"picks": []}'}}
 
 
 def make_embedder():
@@ -42,3 +46,18 @@ def test_embed_query_returns_one_vector():
 
 def test_name_includes_model_and_prompt_version():
     assert OllamaEmbedder("test-model").name == "test-model|retrieval-prompts-v1"
+
+
+def test_chat_sends_schema_at_temperature_zero_without_thinking():
+    chat = OllamaChat("chat-model")
+    chat.client = FakeClient()
+    messages = [{"role": "user", "content": "hi"}]
+
+    assert chat(messages, {"type": "object"}) == '{"picks": []}'
+    assert chat.client.calls == [{
+        "model": "chat-model",
+        "messages": messages,
+        "format": {"type": "object"},
+        "options": {"temperature": 0},
+        "think": False,
+    }]
