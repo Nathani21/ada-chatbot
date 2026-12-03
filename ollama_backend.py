@@ -1,8 +1,9 @@
-"""Ollama embedder for the quote index.
+"""Ollama models for the quote finder: the embedder and the reranking chat.
 
 The only module that talks to Ollama, so everything else can be tested
-without it. Needs Ollama running and the model pulled:
+without it. Needs Ollama running and the models pulled:
     ollama pull embeddinggemma
+    ollama pull gemma4:e4b
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import ollama
 from quotes_core import Card
 
 DEFAULT_EMBED_MODEL = "embeddinggemma"
+DEFAULT_CHAT_MODEL = "gemma4:e4b"
 
 
 def document_prompt(card: Card) -> str:
@@ -44,3 +46,26 @@ class OllamaEmbedder:
         """The vector for what the user typed."""
         response = self.client.embed(model=self.model, input=query_prompt(text))
         return list(response["embeddings"][0])
+
+
+class OllamaChat:
+    """Calls a local chat model and returns its reply as JSON text.
+
+    Matches rerank.ChatFunction: call it with (messages, json_schema).
+    Temperature 0 makes the picks repeatable; thinking is switched off
+    because a short pick-and-explain task doesn't need it and it's slower.
+    """
+
+    def __init__(self, model: str = DEFAULT_CHAT_MODEL, host: str | None = None):
+        self.model = model
+        self.client = ollama.Client(host=host) if host else ollama.Client()
+
+    def __call__(self, messages: list[dict], schema: dict) -> str:
+        response = self.client.chat(
+            model=self.model,
+            messages=messages,
+            format=schema,
+            options={"temperature": 0},
+            think=False,
+        )
+        return response["message"]["content"]
