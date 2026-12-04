@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+tone_instructions: "Explain the why behind each suggestion. The author is learning, so keep it clear and concrete."
+
+reviews:
+  profile: chill
+  high_level_summary: true
+  poem: false
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "!**/*.png"
+    - "!**/*.docx"
+  path_instructions:
+    - path: "quotes_core.py"
+      instructions: >-
+        Pure logic. Must not import the UI framework or Ollama. Every function
+        needs a docstring and tests. One unreadable Word file must never stop
+        a folder load; it becomes an error message instead.
+    - path: "quote_index.py"
+      instructions: >-
+        Pure logic. Must not import the UI framework or Ollama; embedding comes
+        in through the Embedder protocol. Unchanged files must never be
+        re-embedded. A damaged cache must load as None, never crash.
+    - path: "rerank.py"
+      instructions: >-
+        Pure logic. Must not import the UI framework or Ollama; the chat model
+        comes in as a function. Never trust the model's reply: unknown ids,
+        repeats and bad JSON are skipped or fall back to similarity order, so a
+        search always returns results.
+    - path: "ada_service.py"
+      instructions: >-
+        Pure logic for the window. Must not import customtkinter or tkinter.
+        Background jobs must report results through the outbox queue, never
+        touch widgets, and worker threads must be daemons so closing never hangs.
+    - path: "ada_app.py"
+      instructions: >-
+        The CustomTkinter window. Only draws and reacts; logic belongs in
+        ada_service.py. Widgets may only be touched on the main thread (in
+        on_done callbacks via drain), and every result must be checked with
+        RequestTracker so a slow, old search never replaces a newer one.
+    - path: "ollama_backend.py"
+      instructions: >-
+        The only module allowed to import ollama. Keep it thin: prompt
+        formatting and API calls, no search logic.
+    - path: "test_*.py"
+      instructions: >-
+        Tests must not read the user's real quote folder or call Ollama.
+        Build .docx files in tmp_path.
+    - path: ".github/workflows/**"
+      instructions: >-
+        The job must stay named "test", because branch protection requires that check.
+
+chat:
+  auto_reply: true
