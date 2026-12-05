@@ -28,9 +28,38 @@ from quote_index import (
 )
 from quotes_core import Card
 from rerank import ChatFunction, Pick, rerank
+from shares import SIMILARITY_TEMPERATURE, softmax_shares
 
 CANDIDATES = 15  # how many similar cards the chat model chooses from
 SHOWN = 5        # how many quotes the window shows
+MIN_QUERY_CHARS = 3  # don't search on one or two letters
+
+
+def normalize_query(text: str) -> str:
+    """What the user typed, with runs of spaces collapsed."""
+    return " ".join(text.split())
+
+
+def query_action(text: str, last_searched: str | None) -> str:
+    """What typing should do now.
+
+    "clear": the box is empty. "skip": only spacing or letter case changed
+    since the last search (e.g. an arrow key or Shift). "too_short": fewer
+    than MIN_QUERY_CHARS characters, so wait for more. "search": new text.
+    """
+    query = normalize_query(text)
+    if not query:
+        return "clear"
+    if query.lower() == (last_searched or "").lower():
+        return "skip"
+    if len(query) < MIN_QUERY_CHARS:
+        return "too_short"
+    return "search"
+
+
+def should_search(text: str, last_searched: str | None) -> bool:
+    """True when typing has produced a new query worth searching."""
+    return query_action(text, last_searched) == "search"
 
 
 # --- settings ---------------------------------------------------------------
@@ -201,11 +230,41 @@ class QuoteFinder:
         vector = self.embedder.embed_query(query)
         return [card for _, card in search(self.index, vector, top_k=count)]
 
+    def matches(
+        self, query: str, count: int = CANDIDATES, shown: int = SHOWN
+    ) -> tuple[list[Card], list[Pick]]:
+        """The model's pool of similar cards, plus the top few to show now.
+
+        The shown cards carry percentages from their similarity scores, so
+        the closest match gets the biggest share.
+        """
+        if self.index is None or not query.strip():
+            return [], []
+        vector = self.embedder.embed_query(query)
+        scored = search(self.index, vector, top_k=max(count, shown))
+        top = scored[:shown]
+        shares = softmax_shares([score for score, _ in top], SIMILARITY_TEMPERATURE)
+        preview = [Pick(card, "", share) for (_, card), share in zip(top, shares)]
+        return [card for _, card in scored[:count]], preview
+
     def choose(
         self, query: str, candidates: list[Card], limit: int = SHOWN
     ) -> tuple[list[Pick], str | None]:
         """Let the chat model pick what fits; falls back to similarity order."""
         return rerank(query, candidates, self.chat, limit)
+
+
+OLLAMA_DOWN = "Ollama isn't running. Open Ollama from the Start menu, then keep typing."
+
+
+def friendly_error(error: BaseException) -> str:
+    """A short message for the status line instead of a raw exception."""
+    text = str(error)
+    if isinstance(error, ConnectionError) or "connect" in text.lower():
+        return OLLAMA_DOWN
+    if "not found" in text.lower() and "model" in text.lower():
+        return f"A model is missing ({text}). Run the ollama pull commands from the README."
+    return f"Something went wrong: {text}"
 
 
 def format_for_clipboard(pick: Pick) -> str:

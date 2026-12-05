@@ -20,7 +20,18 @@ CARDS = [
 
 
 def reply(*picks):
-    return json.dumps({"picks": [{"id": n, "reason": r} for n, r in picks]})
+    """A model reply; each pick is (id, reason) or (id, reason, fit)."""
+    items = []
+    for pick in picks:
+        item = {"id": pick[0], "reason": pick[1]}
+        if len(pick) > 2:
+            item["fit"] = pick[2]
+        items.append(item)
+    return json.dumps({"picks": items})
+
+
+def cards_and_reasons(picks):
+    return [(p.card, p.reason) for p in picks]
 
 
 class FakeChat:
@@ -53,9 +64,42 @@ def test_messages_number_the_candidates_from_one():
 
 # --- parse_picks ------------------------------------------------------------
 
-def test_picks_keep_the_model_order():
+def test_without_fit_scores_the_model_order_decides():
     picks = parse_picks(reply((3, "Your brother matters."), (1, "Test your certainty.")), CARDS, 5)
-    assert picks == [Pick(CARDS[2], "Your brother matters."), Pick(CARDS[0], "Test your certainty.")]
+    assert cards_and_reasons(picks) == [
+        (CARDS[2], "Your brother matters."),
+        (CARDS[0], "Test your certainty."),
+    ]
+    assert picks[0].share > picks[1].share
+    assert sum(p.share for p in picks) == pytest.approx(100.0)
+
+
+def test_fit_scores_set_the_percentages_and_the_order():
+    picks = parse_picks(reply((1, "a", 60), (2, "b", 95), (3, "c", 80)), CARDS, 5)
+    assert [p.card for p in picks] == [CARDS[1], CARDS[2], CARDS[0]]
+    assert [p.share for p in picks] == sorted((p.share for p in picks), reverse=True)
+    assert sum(p.share for p in picks) == pytest.approx(100.0)
+
+
+def test_equal_fits_keep_the_model_order_and_split_evenly():
+    picks = parse_picks(reply((2, "b", 80), (1, "a", 80)), CARDS, 5)
+    assert [p.card for p in picks] == [CARDS[1], CARDS[0]]
+    assert [p.share for p in picks] == [50.0, 50.0]
+
+
+@pytest.mark.parametrize("bad_fit", ["90", True, None, [90]])
+def test_any_unusable_fit_falls_back_to_model_order(bad_fit):
+    answer = json.dumps({"picks": [{"id": 1, "reason": "a", "fit": 10},
+                                   {"id": 2, "reason": "b", "fit": bad_fit}]})
+    picks = parse_picks(answer, CARDS, 5)
+    assert [p.card for p in picks] == [CARDS[0], CARDS[1]]
+    assert picks[0].share > picks[1].share
+
+
+def test_fit_scores_are_clamped():
+    picks = parse_picks(reply((1, "a", 250), (2, "b", -40)), CARDS, 5)
+    assert [p.card for p in picks] == [CARDS[0], CARDS[1]]
+    assert picks[0].share == 100.0  # 100 vs 0 after clamping
 
 
 def test_unknown_repeated_and_malformed_entries_are_skipped():
@@ -68,7 +112,7 @@ def test_unknown_repeated_and_malformed_entries_are_skipped():
         {"id": 2, "reason": "kept"},
         {"id": 2, "reason": "repeat"},
     ]})
-    assert parse_picks(answer, CARDS, 5) == [Pick(CARDS[1], "kept")]
+    assert cards_and_reasons(parse_picks(answer, CARDS, 5)) == [(CARDS[1], "kept")]
 
 
 def test_picks_stop_at_the_limit():
@@ -97,7 +141,7 @@ def test_rerank_returns_the_models_picks():
 
     picks, note = rerank("I argued with my brother", CARDS, chat, limit=2)
 
-    assert picks == [Pick(CARDS[2], "Fix things with him.")]
+    assert picks == [Pick(CARDS[2], "Fix things with him.", 100.0)]
     assert note is None
     assert chat.calls[0][1] == RESPONSE_SCHEMA
 
