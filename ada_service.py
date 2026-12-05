@@ -40,16 +40,26 @@ def normalize_query(text: str) -> str:
     return " ".join(text.split())
 
 
-def should_search(text: str, last_searched: str | None) -> bool:
-    """True when typing has produced a new query worth searching.
+def query_action(text: str, last_searched: str | None) -> str:
+    """What typing should do now.
 
-    Skips very short text and text that only differs from the last search
-    by spacing or letter case (e.g. pressing an arrow key or Shift).
+    "clear": the box is empty. "skip": only spacing or letter case changed
+    since the last search (e.g. an arrow key or Shift). "too_short": fewer
+    than MIN_QUERY_CHARS characters, so wait for more. "search": new text.
     """
     query = normalize_query(text)
+    if not query:
+        return "clear"
+    if query.lower() == (last_searched or "").lower():
+        return "skip"
     if len(query) < MIN_QUERY_CHARS:
-        return False
-    return query.lower() != (last_searched or "").lower()
+        return "too_short"
+    return "search"
+
+
+def should_search(text: str, last_searched: str | None) -> bool:
+    """True when typing has produced a new query worth searching."""
+    return query_action(text, last_searched) == "search"
 
 
 # --- settings ---------------------------------------------------------------

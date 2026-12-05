@@ -14,6 +14,7 @@ from ada_service import (
     friendly_error,
     load_settings,
     normalize_query,
+    query_action,
     save_settings,
     should_search,
 )
@@ -88,6 +89,22 @@ def test_normalize_query():
 )
 def test_should_search(text, last, expected):
     assert should_search(text, last) is expected
+
+
+@pytest.mark.parametrize(
+    "text, last, expected",
+    [
+        ("", "anger", "clear"),
+        ("   ", None, "clear"),
+        ("anger ", "anger", "skip"),
+        ("Anger", "anger", "skip"),
+        ("hi", "anger", "too_short"),   # the old "anger" search must be dropped
+        ("hi", None, "too_short"),
+        ("angry", "anger", "search"),
+    ],
+)
+def test_query_action(text, last, expected):
+    assert query_action(text, last) == expected
 
 
 # --- RequestTracker ---------------------------------------------------------

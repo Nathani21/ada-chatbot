@@ -81,6 +81,10 @@ def main() -> int:
         print(note)
     print()
 
+    if any(pick.share is not None for pick in picks):
+        print("Percentages compare these quotes with each other and add up to 100%;")
+        print("they are not absolute scores (a single quote always shows 100%).")
+        print()
     for pick in picks:
         share = f"[{pick.share:5.1f}%] " if pick.share is not None else ""
         print(f"{share}{pick.card.title}  ({pick.card.doc_title})")

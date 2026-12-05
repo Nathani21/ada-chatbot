@@ -19,7 +19,7 @@ from ada_service import (
     CANDIDATES,
     SHOWN,
     normalize_query,
-    should_search,
+    query_action,
     QuoteFinder,
     RequestTracker,
     SerialWorker,
@@ -294,13 +294,21 @@ class AdaApp(ctk.CTk):
         if not self.ready:
             return
         text = self.entry.get()
-        if not normalize_query(text):
+        action = query_action(text, self.last_query)
+        if action == "clear":
             self._cancel_search()
             self._busy(False)
             self._show([])
             self.set_status(f"{self.finder.card_count} quotes ready. Start typing how you feel.")
             return
-        if not force and not should_search(text, self.last_query):
+        if action == "too_short" and not force:
+            # The text changed, so anything pending for the old text is stale
+            self._cancel_search()
+            self._busy(False)
+            self._show([])
+            self.set_status("Keep typing…")
+            return
+        if action == "skip" and not force:
             return
         query = normalize_query(text)
         self._cancel_timer(self.choose_timer)

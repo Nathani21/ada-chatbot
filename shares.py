@@ -23,8 +23,8 @@ def softmax_shares(values: list[float], temperature: float) -> list[float]:
     """
     if not values:
         return []
-    if temperature <= 0:
-        raise ValueError("temperature must be positive")
+    if not math.isfinite(temperature) or temperature <= 0:
+        raise ValueError("temperature must be a positive number")
     finite = [v for v in values if math.isfinite(v)]
     if not finite:
         return round_to_total([100.0 / len(values)] * len(values))
@@ -35,19 +35,26 @@ def softmax_shares(values: list[float], temperature: float) -> list[float]:
 
 
 def round_to_total(values: list[float], total: float = 100.0, decimals: int = 1) -> list[float]:
-    """Round to `decimals` places so the results still add up to `total`.
+    """Scale values so they add up to `total`, rounded to `decimals` places.
 
-    Uses the largest-remainder method: round everything down, then give the
-    leftover steps to the values that lost the most in rounding.
+    The values are normalised first, so [60, 60] becomes [50.0, 50.0].
+    Negative and non-finite values count as 0; if nothing is left, the
+    total is split equally. Rounding uses the largest-remainder method:
+    round everything down, then give the leftover steps to the values that
+    lost the most in rounding (earlier values win ties).
     """
     if not values:
         return []
+    clean = [v if math.isfinite(v) and v > 0 else 0.0 for v in values]
+    weight = sum(clean)
+    if not math.isfinite(weight) or weight <= 0:
+        clean, weight = [1.0] * len(values), float(len(values))
     step = 10 ** decimals
     target = round(total * step)
-    scaled = [max(v, 0.0) * step for v in values]
+    scaled = [v / weight * target for v in clean]
     floors = [math.floor(s) for s in scaled]
     leftover = target - sum(floors)
     by_remainder = sorted(range(len(values)), key=lambda i: (-(scaled[i] - floors[i]), i))
-    for i in by_remainder[: max(leftover, 0)]:
+    for i in by_remainder[:leftover]:
         floors[i] += 1
     return [f / step for f in floors]
