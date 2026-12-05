@@ -11,10 +11,12 @@ Ollama itself and can be tested with a fake.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from typing import Callable
 
 from quotes_core import Card
+from shares import FIT_TEMPERATURE, softmax_shares
 
 # (messages, JSON schema) -> the model's reply text
 ChatFunction = Callable[[list[dict], dict], str]
@@ -33,6 +35,7 @@ Rules:
 - Prefer quotes that speak to their situation over quotes that only share words with it.
 - Skip candidates that don't fit. Fewer good picks beat padding.
 - For each pick, write one short sentence (under 25 words) to them ("you") saying why it fits now.
+- Give each pick a fit score from 0 to 100: how well it meets their need right now.
 - Use only candidate numbers from the list."""
 
 RESPONSE_SCHEMA = {
@@ -45,8 +48,9 @@ RESPONSE_SCHEMA = {
                 "properties": {
                     "id": {"type": "integer"},
                     "reason": {"type": "string"},
+                    "fit": {"type": "integer", "minimum": 0, "maximum": 100},
                 },
-                "required": ["id", "reason"],
+                "required": ["id", "reason", "fit"],
             },
         }
     },
@@ -56,10 +60,38 @@ RESPONSE_SCHEMA = {
 
 @dataclass(frozen=True)
 class Pick:
-    """A chosen card and why it fits (empty reason when reranking was skipped)."""
+    """A chosen card, why it fits, and its share of the fit in percent.
+
+    The reason is empty and the share None when reranking was skipped.
+    """
 
     card: Card
     reason: str
+    share: float | None = None
+
+
+def _fit_value(raw: object) -> float | None:
+    """The model's fit score, clamped to 0-100, or None if unusable."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    if not math.isfinite(raw):
+        return None
+    return float(min(max(raw, 0), 100))
+
+
+def with_shares(picks: list[Pick], fits: list[float | None]) -> list[Pick]:
+    """Give each pick its percentage and sort the highest first.
+
+    Shares come from the model's fit scores; if any score is missing, the
+    model's order is used instead (first = best). Ties keep the model's order.
+    """
+    if not picks:
+        return []
+    if any(fit is None for fit in fits):
+        fits = [100.0 - 10.0 * rank for rank in range(len(picks))]
+    shares = softmax_shares([float(f) for f in fits], FIT_TEMPERATURE)
+    ranked = sorted(zip(picks, shares), key=lambda pair: -pair[1])
+    return [Pick(pick.card, pick.reason, share) for pick, share in ranked]
 
 
 def build_messages(query: str, candidates: list[Card], limit: int) -> list[dict]:
@@ -74,7 +106,7 @@ def build_messages(query: str, candidates: list[Card], limit: int) -> list[dict]
 
 
 def parse_picks(reply: str, candidates: list[Card], limit: int) -> list[Pick]:
-    """Turn the model's JSON reply into picks.
+    """Turn the model's JSON reply into picks with percentages, best first.
 
     Numbers outside the candidate list, repeats and malformed entries are
     skipped rather than trusted. Raises ValueError if the reply isn't the
@@ -85,6 +117,7 @@ def parse_picks(reply: str, candidates: list[Card], limit: int) -> list[Pick]:
         raise ValueError("reply has no picks list")
 
     picks: list[Pick] = []
+    fits: list[float | None] = []
     seen: set[int] = set()
     for item in data["picks"]:
         if len(picks) >= limit:
@@ -100,7 +133,8 @@ def parse_picks(reply: str, candidates: list[Card], limit: int) -> list[Pick]:
         seen.add(number)
         text = " ".join(reason.split()) if isinstance(reason, str) else ""
         picks.append(Pick(candidates[number - 1], text[:MAX_REASON_CHARS]))
-    return picks
+        fits.append(_fit_value(item.get("fit")))
+    return with_shares(picks, fits)
 
 
 def rerank(

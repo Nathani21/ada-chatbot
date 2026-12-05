@@ -9,9 +9,13 @@ from ada_service import (
     SerialWorker,
     Settings,
     drain,
+    OLLAMA_DOWN,
     format_for_clipboard,
+    friendly_error,
     load_settings,
+    normalize_query,
     save_settings,
+    should_search,
 )
 from quotes_core import Card
 from rerank import Pick
@@ -62,6 +66,28 @@ def test_damaged_settings_fall_back_to_defaults(tmp_path, content):
 
 def test_missing_settings_are_defaults(tmp_path):
     assert load_settings(tmp_path / "nope.json") == Settings()
+
+
+# --- live search triggers ---------------------------------------------------
+
+def test_normalize_query():
+    assert normalize_query("  i   dont know\n the next step ") == "i dont know the next step"
+
+
+@pytest.mark.parametrize(
+    "text, last, expected",
+    [
+        ("i", None, False),                       # too short
+        ("hi ", None, False),                     # 2 letters after trimming
+        ("sad", None, True),
+        ("i feel stuck", "i feel stuck", False),  # unchanged
+        ("I feel  stuck ", "i feel stuck", False), # only case/spacing changed
+        ("i feel stuck.", "i feel stuck", True),
+        ("", "i feel stuck", False),
+    ],
+)
+def test_should_search(text, last, expected):
+    assert should_search(text, last) is expected
 
 
 # --- RequestTracker ---------------------------------------------------------
@@ -195,6 +221,34 @@ def test_closest_ranks_by_meaning(folder, tmp_path):
     assert [c.id for c in cards] == ["anger.docx#1"]
 
 
+def test_matches_returns_the_pool_and_a_preview_with_percentages(folder, tmp_path):
+    finder = make_finder(tmp_path)
+    finder.open_folder(folder)
+
+    pool, preview = finder.matches("argument reply anger", count=2, shown=2)
+
+    assert [c.id for c in pool] == ["anger.docx#1", "money.docx#1"]
+    assert [p.card for p in preview] == pool
+    assert preview[0].share > preview[1].share
+    assert sum(p.share for p in preview) == pytest.approx(100.0)
+    assert all(p.reason == "" for p in preview)
+
+
+def test_matches_before_opening_or_with_blank_query(folder, tmp_path):
+    finder = make_finder(tmp_path)
+    assert finder.matches("anything") == ([], [])
+    finder.open_folder(folder)
+    assert finder.matches("  ") == ([], [])
+
+
+def test_matches_preview_can_be_smaller_than_the_pool(folder, tmp_path):
+    finder = make_finder(tmp_path)
+    finder.open_folder(folder)
+    pool, preview = finder.matches("money", count=2, shown=1)
+    assert len(pool) == 2 and len(preview) == 1
+    assert preview[0].share == 100.0
+
+
 def test_choose_uses_the_chat_model(folder, tmp_path):
     finder = make_finder(tmp_path)
     finder.open_folder(folder)
@@ -202,7 +256,7 @@ def test_choose_uses_the_chat_model(folder, tmp_path):
 
     picks, note = finder.choose("argument", candidates)
 
-    assert picks == [Pick(candidates[0], "Fits now.")]
+    assert picks == [Pick(candidates[0], "Fits now.", 100.0)]
     assert note is None
     assert finder.chat.calls == 1
 
@@ -221,3 +275,24 @@ def test_choose_falls_back_on_a_bad_reply(folder, tmp_path):
 def test_clipboard_text():
     pick = Pick(Card("a.docx", "Doc", 1, "Pause", "Breathe first."), "Fits.")
     assert format_for_clipboard(pick) == "Pause\nBreathe first."
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ConnectionError("Failed to connect to Ollama. Please check that Ollama is running."),
+        RuntimeError("Failed to connect to Ollama"),
+        ConnectionRefusedError("[WinError 10061] refused"),
+    ],
+)
+def test_ollama_down_gets_a_plain_message(error):
+    assert friendly_error(error) == OLLAMA_DOWN
+
+
+def test_missing_model_says_what_to_do():
+    message = friendly_error(RuntimeError('model "gemma4:e4b" not found, try pulling it first'))
+    assert "missing" in message and "gemma4:e4b" in message
+
+
+def test_other_errors_keep_their_text():
+    assert friendly_error(ValueError("bad thing")) == "Something went wrong: bad thing"

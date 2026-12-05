@@ -82,7 +82,8 @@ def main() -> int:
     print()
 
     for pick in picks:
-        print(f"{pick.card.title}  ({pick.card.doc_title})")
+        share = f"[{pick.share:5.1f}%] " if pick.share is not None else ""
+        print(f"{share}{pick.card.title}  ({pick.card.doc_title})")
         print(f"   {pick.card.body}")
         if pick.reason:
             print(f"   -> {pick.reason}")

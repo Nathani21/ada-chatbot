@@ -29,6 +29,11 @@ reviews:
         comes in as a function. Never trust the model's reply: unknown ids,
         repeats and bad JSON are skipped or fall back to similarity order, so a
         search always returns results.
+    - path: "shares.py"
+      instructions: >-
+        Pure math. Percentages must always add up to 100 (largest-remainder
+        rounding) and never overflow or crash on odd input. Every function
+        needs a docstring and tests.
     - path: "ada_service.py"
       instructions: >-
         Pure logic for the window. Must not import customtkinter or tkinter.
