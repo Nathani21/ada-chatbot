@@ -46,9 +46,14 @@ def round_to_total(values: list[float], total: float = 100.0, decimals: int = 1)
     if not values:
         return []
     clean = [v if math.isfinite(v) and v > 0 else 0.0 for v in values]
+    biggest = max(clean)
+    if biggest <= 0:
+        clean = [1.0] * len(values)
+    else:
+        # Dividing by the biggest first keeps huge values (1e308) from
+        # overflowing the sum to infinity
+        clean = [v / biggest for v in clean]
     weight = sum(clean)
-    if not math.isfinite(weight) or weight <= 0:
-        clean, weight = [1.0] * len(values), float(len(values))
     step = 10 ** decimals
     target = round(total * step)
     scaled = [v / weight * target for v in clean]

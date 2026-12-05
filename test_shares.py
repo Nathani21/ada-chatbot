@@ -67,6 +67,7 @@ def test_round_to_total_keeps_the_sum(values, expected):
         ([math.inf, 1.0], [0.0, 100.0]),
         ([-5.0, 5.0], [0.0, 100.0]),               # negative counts as 0
         ([math.nan, math.nan, math.nan], [33.4, 33.3, 33.3]),
+        ([1.7e308, 1e308], [63.0, 37.0]),          # huge but finite: no overflow
     ],
 )
 def test_round_to_total_handles_odd_input(values, expected):
